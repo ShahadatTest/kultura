@@ -12,6 +12,7 @@ import logging
 import os
 from typing import Dict, Optional, Tuple
 
+from config import settings
 from core.registry import get_provider
 from services.docker_manager import docker_manager
 
@@ -27,7 +28,7 @@ _CUDA_LIBS = (
 
 
 def get_host_models_dir() -> str:
-    host_dir = os.getenv("HOST_MODELS_DIR")
+    host_dir = settings.HOST_MODELS_DIR
     if host_dir:
         return host_dir
     client = docker_manager.client
@@ -134,7 +135,7 @@ async def _recreate_single_model_container(
             models_parent = os.path.dirname(host_models_dir)
             if models_parent and models_parent not in ("/", "\\"):
                 default_workspace = os.path.join(models_parent, ".koboldcpp-workspace")
-            workspace_dir = os.getenv("KOBOLDCPP_WORKSPACE_DIR") or default_workspace
+            workspace_dir = settings.KOBOLDCPP_WORKSPACE_DIR or default_workspace
             mounts[workspace_dir] = {"bind": "/workspace", "mode": "rw"}
             env = {
                 "KCPP_MODEL": f"/models/{model_file}",

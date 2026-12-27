@@ -11,9 +11,9 @@ import subprocess
 import urllib.request
 import sys
 
-LOGO_URL = "https://raw.githubusercontent.com/OMCHOKSI108/kultura/main/client/public/Kultura.png"
-ARCH_URL = "https://raw.githubusercontent.com/OMCHOKSI108/kultura/main/docs/assets/architecture.png"
-REPO_URL = "https://github.com/OMCHOKSI108/kultura"
+LOGO_URL = "https://raw.githubusercontent.com/aceintelligence-systems/kultura/main/client/public/Kultura.png"
+ARCH_URL = "https://raw.githubusercontent.com/aceintelligence-systems/kultura/main/docs/assets/architecture.png"
+REPO_URL = "https://github.com/aceintelligence-systems/kultura"
 
 def get_dockerhub_token():
     cred_proc = subprocess.run(
@@ -220,7 +220,7 @@ For organizations deploying with isolated microservice boundaries:
 
 ```bash
 # 1. Download official docker-compose.yml
-curl -sSL https://raw.githubusercontent.com/OMCHOKSI108/kultura/main/docker-compose.yml -o docker-compose.yml
+curl -sSL https://raw.githubusercontent.com/aceintelligence-systems/kultura/main/docker-compose.yml -o docker-compose.yml
 
 # 2. Launch the stack
 docker compose up -d

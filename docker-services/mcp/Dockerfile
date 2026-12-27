@@ -2,10 +2,10 @@ FROM python:3.11.10-slim
 
 LABEL org.opencontainers.image.title="Kultura MCP Gateway" \
       org.opencontainers.image.description="First-party Model Context Protocol (MCP) tool gateway for Kultura AI" \
-      org.opencontainers.image.url="https://github.com/OMCHOKSI108/kultura" \
-      org.opencontainers.image.source="https://github.com/OMCHOKSI108/kultura" \
+      org.opencontainers.image.url="https://github.com/aceintelligence-systems/kultura" \
+      org.opencontainers.image.source="https://github.com/aceintelligence-systems/kultura" \
       org.opencontainers.image.version="0.2.0" \
-      org.opencontainers.image.vendor="Kultura AI" \
+      org.opencontainers.image.vendor="Ace Intelligence Systems" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 WORKDIR /app

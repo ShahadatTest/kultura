@@ -10,9 +10,9 @@ def run_test():
     print("=" * 80)
 
     # 1. Admin Login
-    print("\n1. Testing Admin Login with .env credentials (omchoksi99@gmail.com)...")
+    print("\n1. Testing Admin Login with .env credentials (admin@example.com)...")
     res = requests.post(f"{BASE_URL}/api/auth/login", json={
-        "username_or_email": "omchoksi99@gmail.com",
+        "username_or_email": "admin@example.com",
         "password": "ucantrustme"
     })
     assert res.status_code == 200, f"Admin login failed: {res.text}"
@@ -25,7 +25,7 @@ def run_test():
     print("\n2. Testing /api/auth/me for Admin...")
     res = requests.get(f"{BASE_URL}/api/auth/me", headers={"Authorization": f"Bearer {admin_token}"})
     assert res.status_code == 200
-    assert res.json()["username"] == "omchoksi99"
+    assert res.json()["username"] == "admin"
     print("   ✅ /api/auth/me returned valid admin profile.")
 
     # 3. Admin creates User A (dev_alice)

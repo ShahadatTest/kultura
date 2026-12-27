@@ -1,5 +1,7 @@
 from pathlib import Path
+import logging
 import os
+import secrets
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Locate .env from root or local dir
@@ -37,6 +39,11 @@ class Settings(BaseSettings):
 
     # Docker Socket
     DOCKER_SOCKET: str = os.getenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+    # Host-side model directory as seen by the Docker daemon (needed when the gateway
+    # itself runs inside a container and must bind-mount the host path, not its own).
+    HOST_MODELS_DIR: str | None = os.getenv("HOST_MODELS_DIR", None)
+    KOBOLDCPP_WORKSPACE_DIR: str | None = os.getenv("KOBOLDCPP_WORKSPACE_DIR", None)
+    DATA_DIR: str = os.getenv("DATA_DIR", "/data")
 
     # Provider Endpoints
     OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434")
@@ -104,15 +111,60 @@ class Settings(BaseSettings):
     KULTURA_OFFLINE: bool = os.getenv("KULTURA_OFFLINE", "false").lower() in ("true", "1", "yes")
     INSECURE_PASSWORDS: set[str] = {"ucantrustme", "admin", "password", "12345678", "admin123", "kultura", "root"}
 
-    ADMIN_ID: str = os.getenv("ADMIN_ID", "omchoksi99@gmail.com")
+    ADMIN_ID: str = os.getenv("ADMIN_ID", "admin@example.com")
     ADMIN_PASS: str = os.getenv("ADMIN_PASS", "")
-    JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "kultura-super-secure-jwt-secret-key-32chars-min-change-in-prod")
+    JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "")
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
 
-    # CORS
-    CORS_ORIGINS: list[str] = ["*"]
+    # CORS: comma-separated list of allowed origins. Defaults to the local dev frontend only;
+    # override with the deployment's real origin(s) rather than widening to "*" with credentials.
+    # Kept as a plain str field (not list[str]): pydantic-settings tries to JSON-decode env
+    # values for list-typed fields, which would reject an ordinary comma-separated string.
+    CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+
+    @property
+    def CORS_ORIGINS_LIST(self) -> list[str]:
+        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    # Contributor zero-GPU/zero-engine mode: registers an in-process simulated provider
+    # ("mock") alongside the 5 real engines. Off by default; has no effect on normal use.
+    ENABLE_MOCK_PROVIDER: bool = os.getenv("ENABLE_MOCK_PROVIDER", "false").lower() in ("true", "1", "yes")
+
+
+# Known-insecure placeholder values that must never be used as a real JWT secret.
+_INSECURE_JWT_SECRETS = {
+    "",
+    "kultura-super-secure-jwt-secret-key-32chars-min-change-in-prod",
+    "change-this-to-a-secure-random-32-character-secret-key-in-prod",
+}
+
+
+def _resolve_jwt_secret(environment: str, raw_secret: str) -> str:
+    """
+    Fail fast on a missing or known-insecure JWT_SECRET_KEY outside development,
+    mirroring the admin password policy in database.py. In development, generate an
+    ephemeral per-process secret instead of running on a value visible in this public
+    repository (existing sessions will not survive a restart until JWT_SECRET_KEY is set).
+    """
+    is_prod = environment.lower() in ("production", "prod")
+    if raw_secret not in _INSECURE_JWT_SECRETS and len(raw_secret) >= 32:
+        return raw_secret
+
+    if is_prod:
+        raise RuntimeError(
+            "Refusing to start in production mode with a missing or insecure JWT_SECRET_KEY! "
+            "Set a random value of at least 32 characters, e.g. via `openssl rand -hex 32`."
+        )
+
+    generated = secrets.token_urlsafe(32)
+    logging.getLogger("kultura.config").warning(
+        "No secure JWT_SECRET_KEY set outside production; generated an ephemeral key for this "
+        "process only. Sessions will not survive a restart. Set JWT_SECRET_KEY in .env to persist them."
+    )
+    return generated
 
 
 settings = Settings()
+settings.JWT_SECRET_KEY = _resolve_jwt_secret(settings.ENVIRONMENT, settings.JWT_SECRET_KEY)
 

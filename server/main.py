@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
@@ -30,9 +31,13 @@ from routers import (
     openai_compat_router,
     model_state_router,
 )
+from routers.hardware import router as hardware_router
 from services.orchestrator import orchestrator
 from services.joule_meter import joule_meter
 from services.model_state import model_state_tracker
+
+DB_STARTUP_MAX_ATTEMPTS = 5
+DB_STARTUP_RETRY_DELAY_S = 3.0
 
 logging.basicConfig(
     level=logging.INFO,
@@ -41,17 +46,40 @@ logging.basicConfig(
 logger = logging.getLogger("kultura.gateway")
 
 
+async def _init_db_with_retry() -> None:
+    """Postgres may still be starting when the gateway's container comes up (compose
+    brings them up together); retry briefly with a clear error instead of crashing
+    on the first connection attempt.
+    """
+    for attempt in range(1, DB_STARTUP_MAX_ATTEMPTS + 1):
+        try:
+            await init_db()
+            return
+        except Exception as exc:
+            if attempt == DB_STARTUP_MAX_ATTEMPTS:
+                logger.error(
+                    "Database not reachable after %d attempts; giving up. "
+                    "Check DATABASE_URL and that Postgres is running: %s",
+                    DB_STARTUP_MAX_ATTEMPTS, exc,
+                )
+                raise
+            logger.warning(
+                "Database not reachable yet (attempt %d/%d), retrying in %.0fs: %s",
+                attempt, DB_STARTUP_MAX_ATTEMPTS, DB_STARTUP_RETRY_DELAY_S, exc,
+            )
+            await asyncio.sleep(DB_STARTUP_RETRY_DELAY_S)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
     logger.info("Starting Kultura AI Inference Gateway...")
-    await init_db()
+    await _init_db_with_retry()
     await model_state_tracker.hydrate_from_db()
     from services.provider_manager import provider_manager
     provider_manager.schedule_reconciliation()
     orchestrator.start_idle_checker()
     await joule_meter.start_sampling()
-    import asyncio
     asyncio.create_task(joule_meter.calibrate_idle_power())
     yield
     # Shutdown
@@ -63,14 +91,14 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.VERSION,
-    description="Zero-Waste VRAM Multi-Provider AI Inference Gateway & Lifecycle Orchestrator",
+    description="Multi-Provider AI Inference Gateway & Lifecycle Orchestrator",
     lifespan=lifespan,
 )
 
 # CORS configuration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
+    allow_origins=settings.CORS_ORIGINS_LIST,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -96,7 +124,6 @@ app.include_router(mcp_router)
 app.include_router(sidecars_router)
 app.include_router(integrations_router)
 app.include_router(openai_compat_router)
-from routers.hardware import router as hardware_router
 app.include_router(model_state_router)
 app.include_router(hardware_router)
 

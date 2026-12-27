@@ -1,7 +1,7 @@
 site_name: Kultura AI Documentation
 site_description: Hardened Self-Hosted Multi-Provider AI Inference Gateway with Real Hardware Joule Metering, RAG, Voice, MCP & RBAC
-site_url: https://github.com/OMCHOKSI108/kultura
-repo_url: https://github.com/OMCHOKSI108/kultura
+site_url: https://github.com/aceintelligence-systems/kultura
+repo_url: https://github.com/aceintelligence-systems/kultura
 theme:
   name: readthedocs
   highlightjs: true

@@ -17,14 +17,14 @@ RUN python -m venv /opt/venv && \
 FROM python:3.11.10-slim AS runner
 
 LABEL org.opencontainers.image.title="Kultura AI Gateway" \
-      org.opencontainers.image.description="Hardened Local Multi-Provider AI Inference Gateway with NVML Joule Meter, Zero-Waste VRAM Orchestration, and Strict RBAC" \
-      org.opencontainers.image.url="https://github.com/OMCHOKSI108/kultura" \
-      org.opencontainers.image.source="https://github.com/OMCHOKSI108/kultura" \
-      org.opencontainers.image.documentation="https://github.com/OMCHOKSI108/kultura/blob/main/README.md" \
+      org.opencontainers.image.description="Local Multi-Provider AI Inference Gateway with NVML Joule Meter, Mutual-Exclusion VRAM Orchestration, and Strict RBAC" \
+      org.opencontainers.image.url="https://github.com/aceintelligence-systems/kultura" \
+      org.opencontainers.image.source="https://github.com/aceintelligence-systems/kultura" \
+      org.opencontainers.image.documentation="https://github.com/aceintelligence-systems/kultura/blob/main/README.md" \
       org.opencontainers.image.version="0.2.0" \
-      org.opencontainers.image.vendor="Kultura AI" \
+      org.opencontainers.image.vendor="Ace Intelligence Systems" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.authors="Om Choksi <omchoksi99@gmail.com>" \
+      org.opencontainers.image.authors="Ace Intelligence Systems" \
       org.opencontainers.image.base.name="python:3.11.10-slim"
 
 WORKDIR /app

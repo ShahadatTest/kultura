@@ -5,13 +5,13 @@ FROM omchoksi/kultura-gateway:latest AS final
 
 LABEL org.opencontainers.image.title="Kultura All-In-One" \
       org.opencontainers.image.description="All-in-One Self-Hosted Multi-Provider AI Inference Gateway & Web UI" \
-      org.opencontainers.image.url="https://github.com/OMCHOKSI108/kultura" \
-      org.opencontainers.image.source="https://github.com/OMCHOKSI108/kultura" \
-      org.opencontainers.image.documentation="https://github.com/OMCHOKSI108/kultura/blob/main/README.md" \
+      org.opencontainers.image.url="https://github.com/aceintelligence-systems/kultura" \
+      org.opencontainers.image.source="https://github.com/aceintelligence-systems/kultura" \
+      org.opencontainers.image.documentation="https://github.com/aceintelligence-systems/kultura/blob/main/README.md" \
       org.opencontainers.image.version="0.2.0" \
-      org.opencontainers.image.vendor="Kultura AI" \
+      org.opencontainers.image.vendor="Ace Intelligence Systems" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.authors="Om Choksi <omchoksi99@gmail.com>"
+      org.opencontainers.image.authors="Ace Intelligence Systems"
 
 USER root
 

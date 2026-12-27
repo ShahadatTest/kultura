@@ -113,7 +113,10 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-kultura}
       - POSTGRES_DB=${POSTGRES_DB:-kultura}
     ports:
-      - "${POSTGRES_HOST_PORT:-5434}:5432"
+      # Bound to localhost by default. Set POSTGRES_BIND_HOST=0.0.0.0 only if you deliberately
+      # need to reach Postgres from outside this machine (e.g. a remote dev box) - and then
+      # also set a strong POSTGRES_PASSWORD, since the default is a known dev credential.
+      - "${POSTGRES_BIND_HOST:-127.0.0.1}:${POSTGRES_HOST_PORT:-5434}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

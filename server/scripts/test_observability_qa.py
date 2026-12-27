@@ -17,7 +17,7 @@ import uuid
 import httpx
 
 API_BASE = os.environ.get("SERVER_URL", "http://localhost:8000")
-ADMIN_EMAIL = os.environ.get("ADMIN_ID", "omchoksi99@gmail.com")
+ADMIN_EMAIL = os.environ.get("ADMIN_ID", "admin@example.com")
 ADMIN_PASS = os.environ.get("ADMIN_PASS", "ucantrustme")
 
 

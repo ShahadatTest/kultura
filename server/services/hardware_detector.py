@@ -103,7 +103,8 @@ def _detect_gpus() -> tuple[List[Dict[str, Any]], str]:
     # 3. Ollama /api/ps fallback
     try:
         import urllib.request, json
-        ollama_base = os.getenv("OLLAMA_HOST", "http://ollama:11434").rstrip("/")
+        from config import settings
+        ollama_base = settings.OLLAMA_BASE_URL.rstrip("/")
         with urllib.request.urlopen(f"{ollama_base}/api/ps", timeout=1.5) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             models = data.get("models") or []

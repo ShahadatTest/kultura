@@ -10,9 +10,11 @@ import sqlite3
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
+from config import settings
+
 logger = logging.getLogger("kultura.services.hub_semantic_search")
 
-_DB_PATH = os.path.join(os.getenv("DATA_DIR", "/data"), "hub_embeddings.db")
+_DB_PATH = os.path.join(settings.DATA_DIR, "hub_embeddings.db")
 if not os.path.isdir(os.path.dirname(_DB_PATH)):
     _DB_PATH = "/tmp/hub_embeddings.db"
 

@@ -7,7 +7,7 @@ Kultura can be deployed either as a **multi-container Docker Compose stack** (re
 ## Option 1: Docker Compose (Recommended)
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/OMCHOKSI108/kultura/main/docker-compose.yml -o docker-compose.yml
+curl -sSL https://raw.githubusercontent.com/aceintelligence-systems/kultura/main/docker-compose.yml -o docker-compose.yml
 docker compose up -d
 ```
 

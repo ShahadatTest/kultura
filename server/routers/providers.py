@@ -3,12 +3,17 @@ import logging
 from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
+from core.model_capabilities import enrich_model_info
+from core.registry import PROVIDER_REGISTRY
 from models import UserModel
 from schemas.provider_schemas import ProviderStatus, ModelInfo, LoadModelRequest, VramStatus
 from services.auth import get_current_user, require_admin
 from services.orchestrator import orchestrator
+from services.permissions import PERMISSION_MODELS_LOAD, PERMISSION_PROVIDERS_MANAGE, has_permission
 from services.providers import get_provider
+from services.provider_manager import provider_manager
 from services.model_state import model_state_tracker
+from services.vram_manager import vram_manager
 
 logger = logging.getLogger("kultura.routers.providers")
 router = APIRouter(prefix="/api/providers", tags=["providers"])
@@ -56,7 +61,6 @@ async def list_provider_models(
     Returns available models for the specified provider enriched with ModelCapabilities.
     For single-model engines (llama.cpp, koboldcpp), scans /models/*.gguf even if stopped.
     """
-    from core.model_capabilities import enrich_model_info
 
     try:
         p = get_provider(provider_name)
@@ -115,7 +119,6 @@ async def provider_specific_model_health(
 @router.post("/unload")
 async def unload_all_models(current_user: UserModel = Depends(get_current_user)):
     """Explicit Eject / Unload VRAM: evicts all active models and stops GPU single-model containers."""
-    from services.permissions import PERMISSION_MODELS_LOAD, has_permission
 
     if not has_permission(current_user, PERMISSION_MODELS_LOAD):
         raise HTTPException(status_code=403, detail=f"Forbidden: Missing permission '{PERMISSION_MODELS_LOAD}'.")
@@ -126,14 +129,12 @@ async def unload_all_models(current_user: UserModel = Depends(get_current_user))
 @router.post("/{provider_name}/unload")
 async def unload_provider(provider_name: str, current_user: UserModel = Depends(get_current_user)):
     """Unload a specific provider or model."""
-    from services.permissions import PERMISSION_MODELS_LOAD, has_permission
 
     if not has_permission(current_user, PERMISSION_MODELS_LOAD):
         raise HTTPException(status_code=403, detail=f"Forbidden: Missing permission '{PERMISSION_MODELS_LOAD}'.")
     try:
         p = get_provider(provider_name)
         await p.unload()
-        from services.vram_manager import vram_manager
         vram_manager.mark_unloaded(provider_name)
         model_state_tracker.evict_provider(provider_name, f"Provider '{provider_name}' unloaded")
         if orchestrator.active_provider == provider_name:
@@ -151,7 +152,6 @@ async def load_model(
     current_user: UserModel = Depends(get_current_user),
 ):
     """Stream smart co-residency model loading steps into VRAM via SSE."""
-    from services.permissions import PERMISSION_MODELS_LOAD, has_permission
 
     if not has_permission(current_user, PERMISSION_MODELS_LOAD):
         raise HTTPException(status_code=403, detail=f"Forbidden: Missing permission '{PERMISSION_MODELS_LOAD}'.")
@@ -178,9 +178,6 @@ async def load_model(
 @router.post("/{provider_id}/start")
 async def start_provider(provider_id: str, current_user: UserModel = Depends(get_current_user)):
     """Start a docker_managed provider engine (providers:manage) or probe external_bridge (models:load)."""
-    from core.registry import PROVIDER_REGISTRY
-    from services.permissions import PERMISSION_MODELS_LOAD, PERMISSION_PROVIDERS_MANAGE, has_permission
-    from services.provider_manager import provider_manager
 
     if provider_id not in PROVIDER_REGISTRY:
         raise HTTPException(status_code=404, detail=f"Unknown provider: {provider_id}")
@@ -197,9 +194,6 @@ async def start_provider(provider_id: str, current_user: UserModel = Depends(get
 @router.post("/{provider_id}/stop")
 async def stop_provider(provider_id: str, current_user: UserModel = Depends(get_current_user)):
     """Stop a single docker_managed container (providers:manage) or disconnect an external_bridge (models:load)."""
-    from core.registry import PROVIDER_REGISTRY
-    from services.permissions import PERMISSION_MODELS_LOAD, PERMISSION_PROVIDERS_MANAGE, has_permission
-    from services.provider_manager import provider_manager
 
     if provider_id not in PROVIDER_REGISTRY:
         raise HTTPException(status_code=404, detail=f"Unknown provider: {provider_id}")
@@ -216,8 +210,6 @@ async def stop_provider(provider_id: str, current_user: UserModel = Depends(get_
 @router.get("/{provider_id}/status/stream")
 async def stream_provider_status(provider_id: str, current_user: UserModel = Depends(get_current_user)):
     """Stream real-time provider boot/health stages as SSE JSON frames."""
-    from core.registry import PROVIDER_REGISTRY
-    from services.provider_manager import provider_manager
 
     if provider_id not in PROVIDER_REGISTRY:
         raise HTTPException(status_code=404, detail=f"Unknown provider: {provider_id}")
