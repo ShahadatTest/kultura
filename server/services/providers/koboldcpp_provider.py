@@ -8,8 +8,16 @@ from config import settings
 from schemas.provider_schemas import ModelInfo
 from services.docker_manager import docker_manager
 from services.providers.base import BaseProvider
+from services.providers.openai_passthrough import (
+    openai_chat_completion_stream,
+    resolve_candidate_url,
+)
 
 logger = logging.getLogger("kultura.provider.koboldcpp")
+
+_CANDIDATES = list(dict.fromkeys(
+    ["http://kultura-koboldcpp:5001", settings.KOBOLDCPP_BASE_URL, settings.LOCAL_KOBOLDCPP_URL]
+))
 
 
 class KoboldCppProvider(BaseProvider):
@@ -21,28 +29,12 @@ class KoboldCppProvider(BaseProvider):
         return settings.KOBOLDCPP_BASE_URL
 
     async def _resolve_url(self) -> str:
-        candidates = ["http://kultura-koboldcpp:5001", settings.KOBOLDCPP_BASE_URL, settings.LOCAL_KOBOLDCPP_URL]
-        for url in dict.fromkeys(candidates):
-            try:
-                async with httpx.AsyncClient(timeout=1.0) as client:
-                    resp = await client.get(f"{url}/api/v1/model")
-                    if resp.status_code == 200:
-                        return url
-            except Exception:
-                pass
-        return settings.KOBOLDCPP_BASE_URL
+        url = await resolve_candidate_url(_CANDIDATES, "/api/v1/model", timeout=1.0)
+        return url or settings.KOBOLDCPP_BASE_URL
 
     async def check_health(self) -> bool:
-        candidates = ["http://kultura-koboldcpp:5001", settings.KOBOLDCPP_BASE_URL, settings.LOCAL_KOBOLDCPP_URL]
-        for url in dict.fromkeys(candidates):
-            try:
-                async with httpx.AsyncClient(timeout=1.0) as client:
-                    resp = await client.get(f"{url}/api/v1/model")
-                    if resp.status_code == 200:
-                        return True
-            except Exception:
-                pass
-        return False
+        url = await resolve_candidate_url(_CANDIDATES, "/api/v1/model", timeout=1.0)
+        return url is not None
 
     async def list_models(self) -> List[ModelInfo]:
         """Scans /models for .gguf files and enriches GGUF & live engine context limits."""
@@ -156,14 +148,5 @@ class KoboldCppProvider(BaseProvider):
 
     async def chat_completion_stream(self, payload: Dict[str, Any]) -> AsyncGenerator[str, None]:
         base_url = await self._resolve_url()
-        url = f"{base_url}/v1/chat/completions"
-        stream_timeout = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
-        async with httpx.AsyncClient(timeout=stream_timeout) as client:
-            async with client.stream("POST", url, json=payload) as response:
-                if response.status_code != 200:
-                    err_body = await response.aread()
-                    yield f"data: {{\"error\": \"KoboldCpp error: {err_body.decode('utf-8', errors='ignore')}\"}}\n\n"
-                    return
-                async for line in response.aiter_lines():
-                    if line:
-                        yield f"{line}\n"
+        async for chunk in openai_chat_completion_stream(base_url, payload, self.display_name):
+            yield chunk

@@ -286,7 +286,9 @@ class ProviderLifecycleManager:
                 self._set_state(pid, "stopping_peers", 15, "Stopping other engines...", "starting")
                 await self._take_exclusive_control(pid)
 
-                if spec.kind == "external":
+                if spec.kind != "docker":
+                    # external host bridges and the in-process mock engine both skip
+                    # Docker container lifecycle and just start/poll their own runtime.
                     self._set_state(pid, "booting_runtime", 55, "Starting host runtime...", "starting")
                     started, start_err = await provider.start_runtime()
                     if not started:

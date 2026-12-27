@@ -226,7 +226,7 @@ class VramOrchestrator:
                         "vram_mb": proc_mb,
                     })
 
-        for ext_name in ("lmstudio", "jan"):
+        for ext_name in ("lmstudio", "jan", "mock"):
             ext_p = providers.get(ext_name)
             if not ext_p or provider_manager.is_bridge_disconnected(ext_name):
                 continue

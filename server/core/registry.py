@@ -9,7 +9,7 @@ name literal — they import from this file instead.
 from dataclasses import dataclass
 from typing import Dict, List, Literal, Optional
 
-ProviderKind = Literal["docker", "external"]
+ProviderKind = Literal["docker", "external", "mock"]
 ApiStyle = Literal["ollama", "openai"]
 
 
@@ -59,6 +59,16 @@ PROVIDER_REGISTRY: Dict[str, ProviderSpec] = {
         default_port=1337, health_path="/v1/models",
         api_style="openai", supports_vision_by_default=True,
         bridge_hint="Start Jan Local API Server on port 1337.",
+    ),
+    # In-process simulated engine for zero-GPU contributor mode. Metadata only here;
+    # it is never instantiated unless settings.ENABLE_MOCK_PROVIDER is set (see
+    # services/providers/__init__.py), so it has no effect by default.
+    "mock": ProviderSpec(
+        id="mock", display_name="Mock Engine", kind="mock",
+        compose_service=None, container_name=None,
+        default_port=0, health_path="/",
+        api_style="openai", supports_vision_by_default=True,
+        bridge_hint="Contributor zero-GPU simulated engine (set ENABLE_MOCK_PROVIDER=true).",
     ),
 }
 

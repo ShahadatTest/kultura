@@ -1,4 +1,6 @@
+import logging
 from typing import Dict
+from config import settings
 from services.providers.base import BaseProvider
 from services.providers.ollama_provider import OllamaProvider
 from services.providers.llamacpp_provider import LlamaCppProvider
@@ -13,6 +15,13 @@ _providers: Dict[str, BaseProvider] = {
     "lmstudio": LMStudioProvider(),
     "jan": JanProvider(),
 }
+
+if settings.ENABLE_MOCK_PROVIDER:
+    from services.providers.mock_provider import MockProvider
+    _providers["mock"] = MockProvider()
+    logging.getLogger("kultura.services.providers").warning(
+        "ENABLE_MOCK_PROVIDER=true: registered the zero-GPU mock engine alongside the real providers."
+    )
 
 
 def get_provider(name: str) -> BaseProvider:

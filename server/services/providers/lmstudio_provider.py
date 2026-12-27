@@ -7,8 +7,14 @@ from config import settings
 from schemas.provider_schemas import ModelInfo
 from services.providers.base import BaseProvider
 from services.host_bridge_client import bridge_start, bridge_stop, bridge_unload
+from services.providers.openai_passthrough import (
+    openai_chat_completion_stream,
+    resolve_candidate_url,
+)
 
 logger = logging.getLogger("kultura.provider.lmstudio")
+
+_CANDIDATES = [settings.LMSTUDIO_BASE_URL, settings.LOCAL_LMSTUDIO_URL]
 
 
 class LMStudioProvider(BaseProvider):
@@ -20,26 +26,12 @@ class LMStudioProvider(BaseProvider):
         return settings.LMSTUDIO_BASE_URL
 
     async def _resolve_url(self) -> str:
-        for url in [settings.LMSTUDIO_BASE_URL, settings.LOCAL_LMSTUDIO_URL]:
-            try:
-                async with httpx.AsyncClient(timeout=1.0) as client:
-                    resp = await client.get(f"{url}/v1/models")
-                    if resp.status_code == 200:
-                        return url
-            except Exception:
-                pass
-        return settings.LMSTUDIO_BASE_URL
+        url = await resolve_candidate_url(_CANDIDATES, "/v1/models", timeout=1.0)
+        return url or settings.LMSTUDIO_BASE_URL
 
     async def check_health(self) -> bool:
-        for url in [settings.LMSTUDIO_BASE_URL, settings.LOCAL_LMSTUDIO_URL]:
-            try:
-                async with httpx.AsyncClient(timeout=1.0) as client:
-                    resp = await client.get(f"{url}/v1/models")
-                    if resp.status_code == 200:
-                        return True
-            except Exception:
-                pass
-        return False
+        url = await resolve_candidate_url(_CANDIDATES, "/v1/models", timeout=1.0)
+        return url is not None
 
     async def list_models(self) -> List[ModelInfo]:
         from services.context_meta import fetch_lmstudio_v0_meta
@@ -125,14 +117,5 @@ class LMStudioProvider(BaseProvider):
 
     async def chat_completion_stream(self, payload: Dict[str, Any]) -> AsyncGenerator[str, None]:
         base_url = await self._resolve_url()
-        url = f"{base_url}/v1/chat/completions"
-        stream_timeout = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
-        async with httpx.AsyncClient(timeout=stream_timeout) as client:
-            async with client.stream("POST", url, json=payload) as response:
-                if response.status_code != 200:
-                    err_body = await response.aread()
-                    yield f"data: {{\"error\": \"LM Studio error: {err_body.decode('utf-8', errors='ignore')}\"}}\n\n"
-                    return
-                async for line in response.aiter_lines():
-                    if line:
-                        yield f"{line}\n"
+        async for chunk in openai_chat_completion_stream(base_url, payload, self.display_name):
+            yield chunk
