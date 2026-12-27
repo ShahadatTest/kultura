@@ -1,253 +1,235 @@
-<h1 align="center">Kultura</h1>
+# Kultura
 
-<p align="center">Hardened Local Multi-Provider AI Inference Gateway & Web UI with Zero-Waste VRAM Management, Real Observability, and Strict RBAC.</p>
+Kultura is a self-hosted AI inference gateway that puts a single OpenAI-compatible
+API, a Next.js chat UI, and live GPU/VRAM telemetry in front of five local inference
+engines (Ollama, llama.cpp, KoboldCpp, LM Studio, Jan), coordinating which one is
+allowed to hold the GPU at any given moment. It persists sessions, metrics, and an
+energy/cost ledger to PostgreSQL, and ships with optional sidecars for voice,
+RAG, and MCP tool access.
 
-<p align="center">
-  <a href="https://hub.docker.com/r/omchoksi/kultura"><img src="https://img.shields.io/docker/pulls/omchoksi/kultura?color=blue&logo=docker" alt="Docker Pulls"></a>
-  <a href="https://hub.docker.com/r/omchoksi/kultura"><img src="https://img.shields.io/docker/image-size/omchoksi/kultura/latest" alt="Image Size"></a>
-  <a href="https://www.kaggle.com/code/omchoksi04/kultura"><img src="https://img.shields.io/badge/Kaggle-Showcase-blue?logo=kaggle&logoColor=white" alt="Kaggle Showcase"></a>
-  <a href="https://nextjs.org"><img src="https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white" alt="Next.js"></a>
-  <a href="https://react.dev"><img src="https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white" alt="React"></a>
-  <a href="https://fastapi.tiangolo.com"><img src="https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white" alt="FastAPI"></a>
-  <a href="https://www.postgresql.org"><img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL"></a>
-  <a href="https://www.nvidia.com"><img src="https://img.shields.io/badge/NVIDIA_CUDA-12%2F13-76B900?logo=nvidia&logoColor=white" alt="CUDA"></a>
-</p>
+## Architecture
 
-<p align="center">
-  <img src="docs/assets/architecture.png" alt="Kultura AI Inference Architecture: Request Flow & Component Diagram" width="100%" />
-</p>
+```mermaid
+flowchart TD
+    U[Browser / API client] -->|HTTP + JWT cookie| AUTH[Auth middleware]
+    AUTH --> PRE[preflight_check_provider]
+    PRE -->|provider offline| ERR[SSE error event]
+    PRE -->|provider online| AUG{RAG or web search requested?}
+    AUG -->|yes| RETR[Retrieve context: pgvector / SearxNG / Tavily / Brave]
+    AUG -->|no| ADAPT
+    RETR --> ADAPT[Provider adapter: chat_completion_stream]
+    ADAPT --> NORM[stream_normalizer: splits reasoning/content, builds SSE]
+    NORM --> U
+    NORM --> DB[(PostgreSQL: messages, metrics, traces)]
+    JOULE[joule_meter: 10 Hz NVML sampling] -.->|independent loop| DB
 
-## Architecture Overview
+    LOADREQ[POST /api/providers/-provider-/load] --> LOCK[orchestrator.load_model - asyncio.Lock]
+    LOCK --> VRAM[vram_manager: estimate + plan evictions]
+    VRAM --> BOOT[Start/recreate container or host bridge]
+    BOOT --> READY[Mark model ready in ModelStateTracker]
+```
 
-Kultura connects a modern **Next.js 16** frontend (`client/`) to a **Python FastAPI** Aggregation Gateway & Lifecycle Orchestrator (`server/`). It is optimized for consumer GPUs (e.g., 4GB NVIDIA RTX 3050 Laptop) using a **Mutual-Exclusion Zero-Waste VRAM Manager** that ensures only one engine and model occupies GPU memory at any given time.
+The chat request path (top) and the model-load path (bottom) are separate:
+there is no mutual-exclusion lock on the per-message chat route itself. The
+lock lives specifically in `orchestrator.load_model()`, serializing
+concurrent load/unload calls so two requests can never fight over VRAM while
+a model is swapping in or out. `joule_meter.py` samples GPU power at 10 Hz on
+its own background task, independent of any single chat request, and writes
+idle/active energy accounting into the same PostgreSQL instance.
 
-### Supported Providers (5 Total)
-1. **Ollama**: Dockerized on port `11434` with on-demand `keep_alive: 0` eviction.
-2. **llama.cpp**: Dockerized `llama-server` with CUDA on port `8080`.
-3. **KoboldCpp**: Dockerized `koboldcpp` with CUDA on port `5001`.
-4. **LM Studio**: Host-bridged via `host.docker.internal:1234` + REST v0 control.
-5. **Jan**: Host-bridged via `host.docker.internal:1337` local server.
+## Supported Engines
 
----
+| Engine | Kind | Vision | Notes |
+| :--- | :--- | :---: | :--- |
+| Ollama | Docker-managed | No (adapter default) | Native `/api/chat`; always started by `docker compose up -d` |
+| llama.cpp | Docker-managed | Yes | GPU profile; recreated per model swap |
+| KoboldCpp | Docker-managed | Yes | GPU profile; recreated per model swap |
+| LM Studio | External host bridge | Yes | Runs on the host, not in a container; reached via `LMSTUDIO_BASE_URL` or the Host Bridge |
+| Jan | External host bridge | Yes | Same as LM Studio |
+| Mock (contributor mode) | In-process, simulated | Yes | No GPU/Docker/network required; see "Zero-GPU Contributor Mode" below |
 
-## ⚡ Quick Start (Fresh Machine with Docker + GPU)
+`llama.cpp` and `koboldcpp` are in the `on-demand` and `all` Compose profiles,
+not started by a bare `docker compose up -d`. `ollama` has no profile and
+starts by default.
 
-### 1. Clone & Start the Stack
+## Optional Sidecars
+
+| Sidecar | Compose profile | Purpose |
+| :--- | :--- | :--- |
+| Whisper (`faster-whisper`) | `voice` | OpenAI-compatible speech-to-text |
+| Kokoro | `voice` | OpenAI-compatible text-to-speech |
+| Embeddings (`bge-small-en-v1.5`) | `rag` | `/v1/embeddings` for document retrieval |
+| Docling | `rag` | PDF/DOCX/XLSX/HTML to Markdown parsing |
+| MCP tool gateway | `mcp` | Model Context Protocol JSON-RPC 2.0 tool server |
+
+Start everything, including every sidecar: `docker compose --profile all up -d`.
+
+## Quickstart: Docker Compose
+
+PostgreSQL is required; there is no SQLite or in-memory fallback. A GPU is
+optional if you only use LM Studio, Jan, or the mock contributor-mode engine.
 
 ```bash
-git clone https://github.com/OMCHOKSI108/kultura.git
+git clone https://github.com/aceintelligence-systems/kultura.git
 cd kultura
 cp .env.example .env
 docker compose up -d
 ```
 
-Open **`http://localhost:3000`** in your browser.
-
-### 2. Retrieve Initial Admin Password
-
-If `ADMIN_PASS` is not set in `.env`, Kultura automatically generates a cryptographically secure random password and prints it once to startup logs:
+Open `http://localhost:3000`. If `ADMIN_PASS` was left empty, a random
+password was generated and printed once to the gateway's startup logs:
 
 ```bash
 docker compose logs gateway | grep "Generated random Admin password" -A 2
 ```
 
-### 3. Change or Reset Admin Password via Terminal CLI
-
-You can set or change the admin password at any time directly via the CLI:
+Set or reset it at any time via the CLI:
 
 ```bash
-# Inside running container:
 docker compose exec gateway python scripts/admin_cli.py set-password \
-  --email admin@example.com \
-  --password "YourNewSecurePassword123!"
-
-# Or on local development host:
-python server/scripts/admin_cli.py set-password \
-  --email admin@example.com \
-  --password "YourNewSecurePassword123!"
+  --email admin@example.com --password "YourNewSecurePassword123!"
 ```
 
-### 4. Create User Accounts
+Create additional accounts the same way (`create-admin`), or via the Users
+page in the web UI once logged in as Admin.
 
-- **Via Web UI**: Log in as Admin, click **Users** in the sidebar navigation, and click **Create User** (specify username, email, initial password, and role).
-- **Via Terminal CLI**:
-  ```bash
-  docker compose exec gateway python scripts/admin_cli.py create-admin \
-    --username newadmin \
-    --email newadmin@example.com \
-    --password "StrongAdminPass123!"
-  ```
+## Quickstart: Local Development (No Docker for the Gateway)
 
----
+Postgres still needs to be running somewhere reachable from `DATABASE_URL`;
+the simplest way is `docker compose up -d db`.
 
-## 🔐 Baseline Security & Hardening
-
-- **Production Mode Password Refusal**: In `ENVIRONMENT=production`, the gateway **refuses to start** if configured with default or weak passwords (e.g., `ucantrustme`, `admin`, or < 12 characters).
-- **Offline Air-Gapped Mode (`KULTURA_OFFLINE=true`)**: Completely blocks outbound internet calls (web search, external Hugging Face queries). All models must be volume-mounted to `/models`.
-- **Restricted Docker Socket Proxy**: The gateway does **not** mount `/var/run/docker.sock` directly. It communicates through `docker-socket-proxy`, granting only unprivileged container lifecycle controls (start/stop/inspect) on labelled containers without host access. See [Docker Socket Security Docs](docs/security_docker_socket.md).
-- **Non-Root Containers**: Gateway runs as unprivileged user `kultura:10001` and frontend runs as `nextjs:1001`.
-- **Liveness & Readiness Probes**: Built-in `/healthz` and `/readyz` endpoints for Kubernetes/Docker health checks.
-- **Strict Private RBAC**: Cookie-based HttpOnly JWT sessions with double-submit CSRF protection (`X-CSRF-Token`). Standard users can load local models for inference and generate API keys, while model downloads and system observability remain strictly Admin-only.
-
----
-
-## 🌟 Key Features
-
-- **Single-Gateway Mutual Exclusion**: Unloads preceding models and stops conflicting GPU containers before launching the target model to prevent OOM errors.
-- **Deep Reasoning & Thinking Tokens**: Normalizes raw output from all 5 engines, streaming `<think>...</think>` and `reasoning_content` tags into distinct, collapsible thinking blocks with duration and token counts.
-- **System Observability & Analytics (Admin)**: Tracks P50, P95, and P99 latencies, TTFT, tokens/sec throughput, prompt/completion/thinking token accounting, per-user usage, and estimated USD compute costs.
-- **Hugging Face Model Hub**: Search, filter (Tasks, Architectures, Quantizations), and download public or personal Hugging Face models (e.g. `OMCHOKSI108/mycustomModel`) with real-time SSE progress indicators.
-- **OpenAI-Compatible Coding Agent API**: Generate self-service API keys (`kult_...`) to connect coding agents like Cursor, Continue, Aider, Claude Code, and Cline to `http://localhost:8000/v1/chat/completions`.
-- **Multimodal Vision**: Encodes image attachments to OpenAI-compatible base64 `image_url` data URIs for vision-capable models.
-- **Strict PostgreSQL 16 Persistence**: Saves sessions, messages, reasoning traces, attachments, metrics, and API keys across restarts.
-- **Idle Auto-Unload TTL**: Background worker frees VRAM after 10 minutes of inactivity.
-
----
-
-## 🐳 Official Docker Hub Images
-
-All Kultura containers are first-party, non-root production images published on Docker Hub:
-
-| Service | Docker Hub Repository | Profile | Description |
-| :--- | :--- | :---: | :--- |
-| **All-in-One Standalone** | [hub.docker.com/r/omchoksi/kultura](https://hub.docker.com/r/omchoksi/kultura) | Standalone | Single-container UI + Gateway + Embedded Postgres + Ollama |
-| **Gateway & Joule Meter** | [hub.docker.com/r/omchoksi/kultura-gateway](https://hub.docker.com/r/omchoksi/kultura-gateway) | `core` | FastAPI orchestrator, 10 Hz NVML Joule meter, RBAC & VRAM manager |
-| **Next.js 16 Web UI** | [hub.docker.com/r/omchoksi/kultura-frontend](https://hub.docker.com/r/omchoksi/kultura-frontend) | `core` | Chat workspace, reasoning traces, energy ledger & RAG/Voice UI |
-| **Whisper STT** | [hub.docker.com/r/omchoksi/kultura-whisper](https://hub.docker.com/r/omchoksi/kultura-whisper) | `voice` | OpenAI-compatible Speech-to-Text (`faster-whisper`) |
-| **Kokoro TTS** | [hub.docker.com/r/omchoksi/kultura-kokoro](https://hub.docker.com/r/omchoksi/kultura-kokoro) | `voice` | OpenAI-compatible Text-to-Speech (`espeak-ng` + `ffmpeg`) |
-| **ONNX Embeddings** | [hub.docker.com/r/omchoksi/kultura-embeddings](https://hub.docker.com/r/omchoksi/kultura-embeddings) | `rag` | OpenAI-compatible `/v1/embeddings` (`BAAI/bge-small-en-v1.5`) |
-| **Docling Parser** | [hub.docker.com/r/omchoksi/kultura-docling](https://hub.docker.com/r/omchoksi/kultura-docling) | `rag` | PDF, DOCX, XLSX & HTML to Markdown document parser |
-| **MCP Tool Gateway** | [hub.docker.com/r/omchoksi/kultura-mcp](https://hub.docker.com/r/omchoksi/kultura-mcp) | `mcp` | Model Context Protocol JSON-RPC 2.0 tool server |
-
-Start core + all optional capabilities with one command:
 ```bash
-docker compose --profile all up -d
-./stack-check.sh
+docker compose up -d db
+cp .env.example .env   # set DATABASE_URL to point at 127.0.0.1:5434 (see POSTGRES_HOST_PORT)
+
+cd server
+pip install -r requirements.txt
+uvicorn main:app --reload --port 8000
+
+cd ../client
+npm install
+npm run dev
 ```
 
----
+## Zero-GPU Contributor Mode
 
-## 🐳 Docker Compose Deployment
+To work on the orchestrator, the UI, or telemetry without a GPU, Docker
+engines, or any local model, set `ENABLE_MOCK_PROVIDER=true` in `.env` (or
+export it before starting the gateway) and restart. A sixth provider,
+`mock`, appears alongside the five real engines: it answers health checks
+immediately, "loads" and "unloads" in a few hundred milliseconds, and
+streams a simulated response with both reasoning and content tokens through
+the exact same `stream_normalizer.py` path real engines use. It exercises
+`orchestrator.load_model()`'s lock, VRAM accounting, and eviction planning
+like any other provider. See `docs/adding-an-engine-adapter.md` for how it
+is implemented and how to add a real engine the same way.
 
-```yaml
-version: '3.8'
+An optional, additive seed script populates the observability and ledger
+views with a small batch of synthetic rows tagged `provider="mock"`:
 
-services:
-  frontend:
-    image: omchoksi/kultura-frontend:latest
-    container_name: kultura-frontend
-    restart: unless-stopped
-    ports:
-      - "3000:3000"
-    environment:
-      - NEXT_PUBLIC_SERVER_URL=http://localhost:8000
-      - NEXT_PUBLIC_CLIENT_URL=http://localhost:3000
-
-  gateway:
-    image: omchoksi/kultura-gateway:latest
-    container_name: kultura-gateway
-    restart: unless-stopped
-    ports:
-      - "8000:8000"
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://kultura:kultura@db:5432/kultura
-      - MODELS_DIR=/models
-      - DOCKER_HOST=tcp://docker-socket-proxy:2375
-      - ENVIRONMENT=production
-      - ADMIN_ID=admin@example.com
-      - ADMIN_PASS=  # Leave empty to generate secure password, or provide strong password
-      - KULTURA_OFFLINE=false
-    volumes:
-      - ./models:/models
-    depends_on:
-      - db
-      - docker-socket-proxy
-
-  docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:latest
-    container_name: kultura-docker-proxy
-    restart: unless-stopped
-    environment:
-      - CONTAINERS=1
-      - POST=1
-      - IMAGES=1
-      - INFO=1
-      - PING=1
-      - EXEC=0
-      - VOLUMES=0
-      - SECRETS=0
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-
-  db:
-    image: postgres:16-alpine
-    container_name: kultura-db
-    restart: unless-stopped
-    environment:
-      - POSTGRES_USER=kultura
-      - POSTGRES_PASSWORD=kultura
-      - POSTGRES_DB=kultura
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-
-volumes:
-  postgres_data:
+```bash
+cd server
+python scripts/seed_demo_telemetry.py --confirm
 ```
 
----
+It never modifies or deletes existing data; see the script's docstring for
+how to remove the rows it adds.
 
-## 📚 API Reference
+## API Reference
 
-Interactive OpenAPI / Swagger documentation is accessible at:
-- **Swagger UI**: `http://localhost:8000/docs`
-- **ReDoc**: `http://localhost:8000/redoc`
+Interactive OpenAPI docs: `http://localhost:8000/docs` (Swagger) and
+`http://localhost:8000/redoc`.
 
-- `GET /healthz`: Liveness probe.
-- `GET /readyz`: Readiness probe (database connectivity and offline status).
-- `GET /api/providers`: Provider statuses and container health.
-- `GET /api/providers/vram`: Real-time NVIDIA VRAM telemetry.
-- `GET /api/providers/{provider}/models`: Available models.
-- `POST /api/providers/{provider}/load`: SSE stream of model loading progress.
-- `POST /api/providers/unload`: Manual VRAM eject button.
-- `POST /api/chat/completions`: Unified streaming chat endpoint with multimodal vision.
-- `POST /v1/chat/completions`: OpenAI-compatible endpoint for developer agents.
-- `GET/POST/PATCH/DELETE /api/sessions`: Chat history management.
-- `GET /api/observability/overview`: P95 latency, throughput, token and cost telemetry.
+- `GET /healthz` - liveness probe.
+- `GET /readyz` - readiness probe (database connectivity, offline status, active chat template).
+- `GET /api/providers` - status of all providers and their containers.
+- `GET /api/providers/vram` - live VRAM telemetry.
+- `GET /api/providers/{provider}/models` - models available for a provider.
+- `POST /api/providers/{provider}/load` - SSE stream of model-load progress.
+- `POST /api/providers/unload` - evict all loaded models.
+- `POST /api/chat/completions` - unified streaming chat endpoint with multimodal vision.
+- `POST /v1/chat/completions` - OpenAI-compatible endpoint for coding agents and other tools.
+- `GET/POST/PATCH/DELETE /api/sessions` - chat history management.
+- `GET /api/observability/overview` - latency, throughput, token and cost telemetry.
 
----
+Minimal example against the OpenAI-compatible endpoint, using a self-service
+API key generated from the web UI:
 
-## Showcase & Notebooks
+```bash
+curl -N http://localhost:8000/v1/chat/completions \
+  -H "Authorization: Bearer kult_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+        "model": "qwen3.5:4b",
+        "messages": [{"role": "user", "content": "Say hello in one sentence."}],
+        "stream": true
+      }'
+```
 
-Explore Kultura through interactive notebooks and live demos:
+## Baseline Security
 
-<p align="center">
-  <a href="https://www.kaggle.com/code/omchoksi04/kultura"><img src="https://img.shields.io/badge/Kaggle-Kultura_Showcase-blue?logo=kaggle&logoColor=white" alt="Kaggle Notebook"></a>
-  <a href="https://colab.research.google.com/"><img src="https://img.shields.io/badge/Colab-Open_in_Colab-orange?logo=googlecolab&logoColor=white" alt="Open in Colab"></a>
-</p>
+- In `ENVIRONMENT=production`, the gateway refuses to start with a default or
+  weak admin password (see `server/database.py`), or with a missing/insecure
+  `JWT_SECRET_KEY` (see `server/config.py`).
+- The gateway does not mount `/var/run/docker.sock` directly; it talks to
+  Docker through `docker-socket-proxy`, scoped to container start/stop/inspect
+  only (no exec, volumes, or secrets access).
+- Postgres is bound to `127.0.0.1` by default (`POSTGRES_BIND_HOST`); it is
+  not reachable from outside the host unless you deliberately change that.
+- `server/Dockerfile` and `client/Dockerfile` both drop to a dedicated
+  non-root user; the root all-in-one `Dockerfile` does not yet (tracked as a
+  "help wanted" issue - it bundles Postgres, Ollama, and supervisord, and
+  needs the change verified against a real boot, not just read).
+- CORS defaults to the local dev frontend origin only; override `CORS_ORIGINS`
+  (comma-separated) for any other deployment.
+- Cookie-based HttpOnly JWT sessions with double-submit CSRF protection.
 
-### Kaggle Showcase
-**[Kultura AI Inference Showcase on Kaggle](https://www.kaggle.com/code/omchoksi04/kultura)**
+Report a security issue privately; see `SECURITY.md`.
 
-A comprehensive Jupyter notebook demonstrating all Kultura features:
-- Multi-provider inference (Ollama, llama.cpp, KoboldCpp)
-- Zero-Waste VRAM management
-- Real-time observability & metrics
-- Multimodal vision capabilities
-- Voice (STT/TTS) integration
-- RAG & document processing
-- Web search & grounded chat
-- Economics & cost analysis
-- API integration examples
+## Known Limitations
 
-Perfect for learning, testing, and showcasing Kultura's capabilities in an interactive environment.
+- **No schema migration tool.** `server/database.py`'s `init_db()` runs
+  `Base.metadata.create_all()` plus a hand-written list of idempotent
+  `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` statements. There is no Alembic
+  (or equivalent) migration history; adding a new column means hand-writing
+  another `ADD COLUMN IF NOT EXISTS` line, and there is no supported way to
+  roll a schema change back. Tracked as a "help wanted" issue.
+- **PostgreSQL is a hard dependency.** There is no SQLite or in-memory mode;
+  the gateway will not start without a reachable Postgres (it retries briefly
+  on startup, then fails with a clear error - see `main.py`).
+- **No automated benchmark numbers in this repository.** Token-per-second,
+  latency, and VRAM figures depend entirely on your GPU, model, and quant;
+  none are published here as a general claim.
+- `routers/chat.py` and `services/stream_normalizer.py` are large, single-purpose
+  modules that were deliberately left unsplit for this release to avoid
+  destabilizing the request path; both are tracked as "help wanted" issues.
 
-### Try it Yourself
-1. **On Kaggle**: Click the badge above to open the notebook directly
-2. **On Colab**: Use the "Open in Colab" badge and update the `SERVER_URL`
-3. **Locally**: Run the notebook with your local Kultura instance
+## Troubleshooting
 
----
+- **Gateway exits immediately on `docker compose up`**: almost always Postgres
+  not yet healthy. Check `docker compose logs db` and `docker compose logs gateway`;
+  the gateway retries `init_db()` a few times before giving up.
+- **A provider shows "Offline" in the UI**: Docker-managed engines (Ollama,
+  llama.cpp, KoboldCpp) must be started/toggled from the provider menu; LM
+  Studio and Jan must have their own local server running and reachable at
+  the configured `*_BASE_URL`.
+- **Login works but immediately loads no providers**: check `GET /api/providers/health`
+  directly; a stopped `docker-socket-proxy` container will make every Docker-managed
+  provider report as unreachable even if the underlying container is running.
+- **Nothing happens and there's no error at all**: this usually means
+  `ENABLE_MOCK_PROVIDER` is off and no real engine is reachable; enable the
+  mock provider (see "Zero-GPU Contributor Mode") to confirm the rest of the
+  stack works before debugging a specific engine.
+
+## Contributing
+
+See `CONTRIBUTING.md` for the development workflow, and
+`docs/adding-an-engine-adapter.md` to add a new inference engine.
 
 ## License
 
-Distributed under the Apache 2.0 License.
+Apache License 2.0 - see `LICENSE` and `NOTICE`. Copyright 2026 Ace Intelligence Systems.
+
+## Maintainers
+
+See `MAINTAINERS.md`. For security reports, see `SECURITY.md`.
