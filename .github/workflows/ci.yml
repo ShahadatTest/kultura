@@ -76,12 +76,7 @@ jobs:
             echo "Waiting for gateway to start... (status: $STATUS)"
             sleep 1
           done
-          # test_curated_multimodal_hub_and_offline_fallback is deselected: it depends on
-          # server/data/curated_models.json, which was removed by a prior commit (not
-          # restored here, since recreating curated model metadata would mean fabricating
-          # data this project has not verified). Tracked as a "help wanted" issue.
-          pytest -v server/tests/ \
-            --deselect server/tests/test_multimodal_hub_preflight_qa.py::TestMultimodalHubPreflightQA::test_curated_multimodal_hub_and_offline_fallback
+          pytest -v server/tests/
           python server/scripts/test_observability_qa.py
 
       - name: Generate SBOM (CycloneDX)
